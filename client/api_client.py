@@ -151,9 +151,20 @@ class ApiClient:
         self.sessions = ArrayList()
         self.games = ArrayList()
 
+        # DataIngester centralizes cleaning of the synthetic dataset before
+        # any record reaches a HashTable, AVL tree, or other query structure.
+        # Per design doc §6.1, this is the single chokepoint for noise.
+        from platform_server.data_ingester import DataIngester
+        self._ingester = DataIngester()
+
         self._load_games()
         self._load_players()
         self._load_sessions()
+
+        # Print a summary of what the ingester rejected/repaired. Useful for
+        # debugging and provides the numbers cited in the final report's
+        # data cleaning section.
+        self._ingester.print_summary()
 
 
     # -------------------------
@@ -305,93 +316,50 @@ class ApiClient:
             self.games.append(GameEntry("ibrahim_game", "Ibrahim's Game", "Ibrahim", "Multiplayer", "Playable"))
 
     def _load_players(self):
+        """Load players from CSV via DataIngester.
+
+        The ingester handles all noise cleanup (missing fields, duplicates,
+        invalid IDs) so by the time records reach _add_player they are
+        guaranteed valid and the HashTable never has to deal with bad input.
+        """
         path = self._data_path("players.csv")
 
-        if self._csv_has_rows(path):
-            with open(path, "r", encoding="utf-8") as file:
-                header = file.readline().strip()
+        if not self._csv_has_rows(path):
+            return
 
-                id_col = self._find_column(header, "player_id")
-                username_col = self._find_column(header, "username")
-                password_col = self._find_column(header, "password")
-                display_col = self._find_column(header, "display_name")
-                country_col = self._find_column(header, "country")
-
-                index = 1
-
-                for line in file:
-                    line = line.strip()
-
-                    if line != "":
-                        player_id = self._get_field(line, id_col)
-                        username = self._get_field(line, username_col)
-                        password = self._get_field(line, password_col)
-                        display_name = self._get_field(line, display_col)
-                        country = self._get_field(line, country_col)
-
-                        if player_id == "":
-                            player_id = "p" + str(index).zfill(5)
-
-                        if password == "":
-                            password = "password"
-
-                        player = ClientPlayer(player_id, username, password, display_name, country)
-                        self._add_player(player)
-
-                        index += 1
+        for record in self._ingester.load_players(path):
+            player = ClientPlayer(
+                record["player_id"],
+                record["username"],
+                record["password"],
+                record["display_name"],
+                record["country"],
+            )
+            self._add_player(player)
 
     def _load_sessions(self):
+        """Load sessions from CSV via DataIngester.
+
+        Sessions with null/non-numeric/negative scores are filtered out
+        upstream by the ingester. Sessions with missing end_time get
+        start_time substituted (logged as a repair, not a rejection).
+        """
         path = self._data_path("sessions.csv")
 
-        if self._csv_has_rows(path):
-            with open(path, "r", encoding="utf-8") as file:
-                header = file.readline().strip()
+        if not self._csv_has_rows(path):
+            return
 
-                session_col = self._find_column(header, "session_id")
-                player_col = self._find_column(header, "player_id")
-                game_col = self._find_column(header, "game_id")
-                score_col = self._find_column(header, "score")
-                start_col = self._find_column(header, "start_time")
-                end_col = self._find_column(header, "end_time")
-                outcome_col = self._find_column(header, "outcome")
-
-                index = 1
-
-                for line in file:
-                    line = line.strip()
-
-                    if line != "":
-                        session_id = self._get_field(line, session_col)
-                        player_id = self._get_field(line, player_col)
-                        game_id = self._get_field(line, game_col)
-                        score_text = self._get_field(line, score_col)
-                        start_time = self._get_field(line, start_col)
-                        end_time = self._get_field(line, end_col)
-                        outcome = self._get_field(line, outcome_col)
-
-                        if session_id == "":
-                            session_id = "s" + str(index).zfill(6)
-
-                        try:
-                            score = int(float(score_text))
-                        except ValueError:
-                            score = 0
-
-                        if score < 0:
-                            score = 0
-
-                        session = ClientSession(
-                            session_id,
-                            player_id,
-                            game_id,
-                            score,
-                            start_time,
-                            end_time,
-                            outcome
-                        )
-
-                        self._add_session(session)
-                        index += 1
+        for record in self._ingester.load_sessions(path):
+            session = ClientSession(
+                record["session_id"],
+                record["player_id"],
+                record["game_id"],
+                record["score"],
+                record["start_time"],
+                record["end_time"],
+                record["outcome"],
+            )
+            self._add_session(session)
 
 
     # -------------------------

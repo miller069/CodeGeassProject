@@ -6,7 +6,7 @@ import subprocess
 # change this to whoever is running game_server.py on their machine
 # leave it as localhost if you are the one running the server
 GAME_SERVER_HOST = 'localhost'
-GAME_SERVER_PORT = 8080
+GAME_SERVER_PORT = 8083
 
 
 class GameLauncher:
