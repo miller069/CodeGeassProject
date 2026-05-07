@@ -54,30 +54,56 @@ class TextInput:
         self.active = False
 
     def handle_event(self, event):
+
+        # mouse click activates/deactivates input box
         if event.type == pygame.MOUSEBUTTONDOWN:
             self.active = self.rect.collidepoint(event.pos)
 
+        # keyboard typing
         if event.type == pygame.KEYDOWN and self.active:
+
+            # remove last character
             if event.key == pygame.K_BACKSPACE:
                 self.text = self.text[:-1]
+
+            # ignore enter
             elif event.key == pygame.K_RETURN:
                 return
+
+            # ignore tab
             elif event.key == pygame.K_TAB:
                 return
+
             else:
                 if len(self.text) < 30:
-                    self.text += event.unicode
+
+                    # normal typing
+                    if event.unicode and event.unicode.isprintable():
+                        self.text += event.unicode
+
+                    # fallback for environments like MobaXterm
+                    else:
+                        key_name = pygame.key.name(event.key)
+
+                        if len(key_name) == 1:
+                            self.text += key_name
 
     def draw(self, surface, font):
         border = BLUE if self.active else GRAY
+
         pygame.draw.rect(surface, WHITE, self.rect, border_radius=6)
         pygame.draw.rect(surface, border, self.rect, 2, border_radius=6)
 
+        # placeholder text
         if self.text == "":
             shown = self.placeholder
             color = GRAY
+
+        # actual typed text
         else:
             shown = "*" * len(self.text) if self.is_password else self.text
             color = BLACK
 
-        draw_text(surface, shown, font, color, self.rect.x + 10, self.rect.y + 9)
+        draw_text(surface, shown, font, color,
+                  self.rect.x + 10,
+                  self.rect.y + 9)
