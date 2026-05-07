@@ -20,6 +20,22 @@ from weapon import Weapon as WeaponSprite
 from npc import NPC
 from dialog_ui import DialogUI
 import sys
+import os
+import importlib.util
+import time
+from datastructures.circular_buffer import CircularBuffer
+
+# load the shared chat client from the project root
+_chat_path = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'shared_chat_client.py')
+_chat_spec = importlib.util.spec_from_file_location("shared_chat_client", _chat_path)
+_chat_mod  = importlib.util.module_from_spec(_chat_spec)
+_chat_spec.loader.exec_module(_chat_mod)
+ChatClient = _chat_mod.ChatClient
+
+CHAT_HISTORY   = 6
+CHAT_FADE_SECS = 8
+CHAT_HOST      = 'localhost'   # change to server IP if hosted remotely
+CHAT_PORT      = 9000
 
 
 class Level:
@@ -62,6 +78,15 @@ class Level:
         self.npcs       = pygame.sprite.Group()
         self.dialog_ui  = None        # active DialogUI, or None
         self.create_npcs()
+
+        # cross-game chat using shared chat server on port 9000
+        self.chat_client  = ChatClient(player_name, CHAT_HOST, CHAT_PORT)
+        self.chat_client.connect()
+        self.chat_buffer  = CircularBuffer(CHAT_HISTORY)
+        self.chat_active  = False
+        self.chat_input   = ""
+        self.chat_font    = pygame.font.Font(None, 22)
+        self.chat_box_font = pygame.font.Font(None, 20)
 
     # ------------------------------------------------------------------
     # Map, enemies, NPCs
@@ -343,6 +368,105 @@ class Level:
             self.player.other_players = list(self.other_players.values())
 
     # ------------------------------------------------------------------
+    # Chat
+    # ------------------------------------------------------------------
+
+    def handle_chat_input(self, events):
+        """Handle keyboard input for the live cross-game chat.
+
+        Enter opens the chat input box (or sends the typed message).
+        Escape closes the input box without sending.
+        Backspace deletes the last typed character.
+        Regular keys append to the input string while the box is open.
+        Incoming messages from other players are pulled every frame and
+        pushed into the circular buffer regardless of whether the box
+        is open.
+        """
+        # pull any incoming messages from the shared chat server
+        for sender, text in self.chat_client.get_messages():
+            self.chat_buffer.push((sender, text, time.time()))
+
+        if self.chat_active:
+            for event in events:
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_RETURN:
+                        msg = self.chat_input.strip()
+                        if msg:
+                            self.chat_client.send(msg)
+                        self.chat_input  = ""
+                        self.chat_active = False
+                    elif event.key == pygame.K_ESCAPE:
+                        self.chat_input  = ""
+                        self.chat_active = False
+                    elif event.key == pygame.K_BACKSPACE:
+                        self.chat_input = self.chat_input[:-1]
+                    else:
+                        ch = event.unicode
+                        if ch and ch.isprintable() and len(self.chat_input) < 80:
+                            self.chat_input += ch
+            return True   # absorb all events while typing
+
+        for event in events:
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN:
+                self.chat_active = True
+        return False
+
+    def draw_chat(self):
+        """Draw the chat history and, when active, the input box.
+
+        Messages fade out after CHAT_FADE_SECS seconds.  The last
+        CHAT_HISTORY messages are shown above the input box in the
+        bottom-left corner of the screen.
+        """
+        now      = time.time()
+        messages = self.chat_buffer.get_recent(CHAT_HISTORY)
+
+        # measure the widest line so we can size the background panel
+        max_w = 280
+        line_h = 20
+        box_x  = 10
+        box_y  = HEIGHT - 115   # anchor near the bottom
+
+        # draw message history (oldest at top, newest at bottom)
+        for i, entry in enumerate(messages):
+            sender, text, ts = entry
+            age   = now - ts
+            if age > CHAT_FADE_SECS and not self.chat_active:
+                continue                       # fully faded — skip
+            alpha = 255
+            if age > CHAT_FADE_SECS - 2:
+                alpha = max(0, int(255 * (CHAT_FADE_SECS - age) / 2))
+
+            label = f"{sender}: {text}"
+            surf  = self.chat_font.render(label, True, (255, 255, 200))
+            surf.set_alpha(alpha)
+
+            bg = pygame.Surface((max_w + 6, line_h), pygame.SRCALPHA)
+            bg.fill((0, 0, 0, int(alpha * 0.55)))
+            y = box_y + i * line_h
+            self.display_surface.blit(bg,   (box_x - 2, y))
+            self.display_surface.blit(surf, (box_x + 2, y))
+
+        # input box at the very bottom
+        input_y = box_y + CHAT_HISTORY * line_h + 4
+        pygame.draw.rect(self.display_surface, (20, 20, 20),
+                         pygame.Rect(box_x - 2, input_y, max_w + 6, 22))
+        border_color = (0, 220, 255) if self.chat_active else (80, 80, 80)
+        pygame.draw.rect(self.display_surface, border_color,
+                         pygame.Rect(box_x - 2, input_y, max_w + 6, 22), 1)
+
+        if self.chat_active:
+            prompt = f"> {self.chat_input}_"
+            color  = (0, 255, 255)
+        else:
+            prompt = "Enter: chat"
+            color  = (140, 140, 140)
+
+        self.display_surface.blit(
+            self.chat_box_font.render(prompt, True, color),
+            (box_x + 2, input_y + 3))
+
+    # ------------------------------------------------------------------
     # Dialog helpers
     # ------------------------------------------------------------------
 
@@ -564,10 +688,13 @@ class Level:
     # ------------------------------------------------------------------
 
     def run(self, events):
-        # --- Dialog takes priority: freeze movement while talking ---
+        # chat input runs first so typing Enter/letters don't bleed through
+        chat_typing = self.handle_chat_input(events)
+
+        # Dialog takes next priority: freeze movement while talking
         dialog_active = self.handle_dialog_input(events)
 
-        if not dialog_active:
+        if not dialog_active and not chat_typing:
             self.handle_events(events)
             self.handle_time_travel_input(events)
             self.handle_enemy_debug_input(events)
@@ -599,6 +726,9 @@ class Level:
         # Draw dialog box on top of everything
         if self.dialog_ui:
             self.dialog_ui.draw(self.display_surface)
+
+        # Chat overlay drawn last so it sits on top of everything
+        self.draw_chat()
 
 
 # ---------------------------------------------------------------------------
