@@ -1,6 +1,6 @@
 // game_instance_manager.cpp
 // April 27th 2026
-// Ryan Miller (Code Geass)
+// RYAN MILLER (Code Geass)
 
 
 // Includes the class definitions for GameInstanceManager

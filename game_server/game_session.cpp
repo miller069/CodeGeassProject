@@ -1,6 +1,6 @@
 // game_session.cpp
 // April 27th 2026
-// Ryan Miller (Code Geass)
+// RYAN MILLER (Code Geass)
 // This file runs functions that execute for when a new session is created, adds and removes players, updates players scores, 
 // returns player lists, returns a scoreboard, marks matches as finished, checks for running sessions.
 
