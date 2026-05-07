@@ -96,6 +96,11 @@ class GameServer:
             print(f"Player {player_id} disconnected ({len(self.players)} remaining)")
 
     def _process_message(self, player_id, msg):
+        if msg.startswith("CHAT|"):
+            # CHAT|sender|text  — forward to every connected player immediately
+            self._broadcast_chat(msg)
+            return
+
         # messages from clients come in as UPDATE|id|x|y|name|character_type|status
         if not msg.startswith("UPDATE|"):
             return
@@ -122,6 +127,17 @@ class GameServer:
                     })
         except (ValueError, IndexError):
             pass
+
+    def _broadcast_chat(self, msg):
+        with self.lock:
+            dead = []
+            for pid, p in self.players.items():
+                try:
+                    self._send(p['conn'], msg)
+                except Exception:
+                    dead.append(pid)
+            for pid in dead:
+                del self.players[pid]
 
     def _broadcast_loop(self):
         while self.running:

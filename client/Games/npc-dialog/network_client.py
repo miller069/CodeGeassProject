@@ -33,6 +33,7 @@ class NetworkClient:
         self.my_player_id = None
         
         self.update_queue = Queue()
+        self.chat_queue   = Queue()
         self.receiver_thread = None
         self.running = False
         
@@ -90,6 +91,11 @@ class NetworkClient:
             self.my_player_id = int(parts[1])
             print(f"Assigned player ID: {self.my_player_id}")
             
+        elif msg.startswith("CHAT|"):
+            parts = msg.split('|', 2)
+            if len(parts) == 3:
+                self.chat_queue.put((parts[1], parts[2]))
+
         elif msg.startswith("STATE||"):
             # Game state update
             # Format: STATE||<serialized_player1>||<serialized_player2>||...
@@ -216,6 +222,22 @@ class NetworkClient:
             return updates[-1]
         return None
     
+    def send_chat(self, text):
+        """Send a chat message through the game server connection"""
+        if self.connected:
+            try:
+                msg = f"CHAT|{self.player_name}|{text}\n"
+                self.sock.send(msg.encode('utf-8'))
+            except Exception:
+                self.connected = False
+
+    def get_chat_messages(self):
+        """Return list of (sender, text) chat messages received since last call"""
+        messages = []
+        while not self.chat_queue.empty():
+            messages.append(self.chat_queue.get())
+        return messages
+
     def disconnect(self):
         """Disconnect from server"""
         self.running = False

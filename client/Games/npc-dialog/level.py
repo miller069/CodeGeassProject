@@ -21,21 +21,11 @@ from npc import NPC
 from dialog_ui import DialogUI
 import sys
 import os
-import importlib.util
 import time
 from datastructures.circular_buffer import CircularBuffer
 
-# load the shared chat client from the project root
-_chat_path = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'shared_chat_client.py')
-_chat_spec = importlib.util.spec_from_file_location("shared_chat_client", _chat_path)
-_chat_mod  = importlib.util.module_from_spec(_chat_spec)
-_chat_spec.loader.exec_module(_chat_mod)
-ChatClient = _chat_mod.ChatClient
-
 CHAT_HISTORY   = 6
 CHAT_FADE_SECS = 8
-CHAT_HOST      = 'localhost'   # change to server IP if hosted remotely
-CHAT_PORT      = 9000
 
 
 class Level:
@@ -79,13 +69,11 @@ class Level:
         self.dialog_ui  = None        # active DialogUI, or None
         self.create_npcs()
 
-        # cross-game chat using shared chat server on port 9000
-        self.chat_client  = ChatClient(player_name, CHAT_HOST, CHAT_PORT)
-        self.chat_client.connect()
-        self.chat_buffer  = CircularBuffer(CHAT_HISTORY)
-        self.chat_active  = False
-        self.chat_input   = ""
-        self.chat_font    = pygame.font.Font(None, 22)
+        # chat runs through the existing game server connection
+        self.chat_buffer   = CircularBuffer(CHAT_HISTORY)
+        self.chat_active   = False
+        self.chat_input    = ""
+        self.chat_font     = pygame.font.Font(None, 22)
         self.chat_box_font = pygame.font.Font(None, 20)
 
     # ------------------------------------------------------------------
@@ -382,8 +370,8 @@ class Level:
         pushed into the circular buffer regardless of whether the box
         is open.
         """
-        # pull any incoming messages from the shared chat server
-        for sender, text in self.chat_client.get_messages():
+        # pull any incoming chat messages from the game server
+        for sender, text in self.network.get_chat_messages():
             self.chat_buffer.push((sender, text, time.time()))
 
         if self.chat_active:
@@ -392,7 +380,7 @@ class Level:
                     if event.key == pygame.K_RETURN:
                         msg = self.chat_input.strip()
                         if msg:
-                            self.chat_client.send(msg)
+                            self.network.send_chat(msg)
                         self.chat_input  = ""
                         self.chat_active = False
                     elif event.key == pygame.K_ESCAPE:
