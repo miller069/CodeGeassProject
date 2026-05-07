@@ -3,10 +3,10 @@ import sys
 import subprocess
 
 
-# change this to whoever is running game_server.py on their machine
-# leave it as localhost if you are the one running the server
-GAME_SERVER_HOST = 'localhost'
-GAME_SERVER_PORT = 8083
+# Server connection settings
+# Default is localhost, but can be changed when launching the arcade
+GAME_SERVER_HOST = os.environ.get("GAME_SERVER_HOST", "localhost")
+GAME_SERVER_PORT = int(os.environ.get("GAME_SERVER_PORT", "8080"))
 
 
 class GameLauncher:
@@ -31,7 +31,9 @@ class GameLauncher:
                 return self.last_message
 
             subprocess.Popen(
-                [sys.executable, main_file, str(player_id)],
+                [sys.executable, main_file, str(player_id),
+                 '--server', GAME_SERVER_HOST,
+                 '--port', str(GAME_SERVER_PORT)],
                 cwd=game_dir
             )
 
@@ -75,7 +77,9 @@ class GameLauncher:
                 return self.last_message
 
             subprocess.Popen(
-                [sys.executable, main_file, str(player_id)],
+                [sys.executable, main_file, str(player_id),
+                 '--server', GAME_SERVER_HOST,
+                 '--port', str(GAME_SERVER_PORT)],
                 cwd=game_dir
             )
 
@@ -86,7 +90,7 @@ class GameLauncher:
             game_dir = os.path.join(
                 self.client_dir,
                 "Games",
-                "ryan_game",
+                "ryan-game",
                 "code",
                 "game"
             )
