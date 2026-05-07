@@ -20,6 +20,163 @@ from weapon import Weapon as WeaponSprite
 from npc import NPC
 from dialog_ui import DialogUI
 import sys
+import os
+
+
+# ---------------------------------------------------------------------------
+# Chat integration
+#
+# Ibrahim's shared_chat_client.py / chat_server.py live at the project root
+# (three directories above this file).  We add that root to sys.path so we
+# can import ChatClient.  Wrapped in try/except so the game still runs even
+# if the chat server is unreachable -- chat just becomes a no-op in that case.
+# ---------------------------------------------------------------------------
+
+_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__),
+                                             '..', '..', '..'))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+try:
+    from shared_chat_client import ChatClient
+    _CHAT_IMPORT_OK = True
+except Exception as _exc:
+    print(f"[Chat] could not import shared_chat_client: {_exc}")
+    _CHAT_IMPORT_OK = False
+
+
+class ChatBox:
+    """In-game chat overlay backed by Ibrahim's shared chat server.
+
+    Behavior:
+      * Press Y to open the chat input bar.
+      * Type a line, press Enter to send (Esc to cancel).
+      * Recent messages are shown bottom-left at all times (whether chat is
+        open or closed) so you can see incoming chat while playing.
+      * If the chat server isn't reachable, the box silently disables itself
+        -- the game continues to run normally.
+
+    Note on design vs. implementation: the design document specifies a
+    per-game CircularBuffer-backed ChatService on the platform server.  The
+    actual integration here uses Ibrahim's standalone socket server which is
+    cross-game and does not use CircularBuffer.  This deviation is discussed
+    in the Final Report.
+    """
+
+    MAX_MESSAGES   = 8
+    MAX_INPUT_LEN  = 120
+
+    def __init__(self, player_name, host='localhost', port=9000):
+        self.font_msg   = pygame.font.Font(None, 22)
+        self.font_input = pygame.font.Font(None, 22)
+        self.recent_messages = []   # list of (sender, text), oldest first
+        self.input_text = ""
+        self.is_open    = False
+        self.client     = None
+
+        if _CHAT_IMPORT_OK:
+            self.client = ChatClient(player_name, host=host, port=port)
+            if not self.client.connect():
+                self.client = None
+        if self.client is None:
+            print("[Chat] disabled (server not reachable -- run chat_server.py "
+                  "and check CHAT_HOST)")
+
+    # ------------------------------------------------------------------
+    # State
+    # ------------------------------------------------------------------
+
+    def toggle(self):
+        if self.client is None:
+            return
+        self.is_open = not self.is_open
+        if not self.is_open:
+            self.input_text = ""
+
+    def poll(self):
+        """Drain any messages from the network thread into recent_messages."""
+        if self.client is None:
+            return
+        for sender, text in self.client.get_messages():
+            self.recent_messages.append((sender, text))
+        # Keep only the last MAX_MESSAGES
+        while len(self.recent_messages) > self.MAX_MESSAGES:
+            self.recent_messages.pop(0)
+
+    # ------------------------------------------------------------------
+    # Input
+    # ------------------------------------------------------------------
+
+    def handle_event(self, event):
+        """Process one pygame event.  Returns True if it was consumed."""
+        if not self.is_open or self.client is None:
+            return False
+        if event.type != pygame.KEYDOWN:
+            return False
+
+        if event.key == pygame.K_RETURN:
+            text = self.input_text.strip()
+            if text:
+                self.client.send(text)
+            self.input_text = ""
+            self.is_open    = False
+            return True
+        if event.key == pygame.K_ESCAPE:
+            self.input_text = ""
+            self.is_open    = False
+            return True
+        if event.key == pygame.K_BACKSPACE:
+            self.input_text = self.input_text[:-1]
+            return True
+
+        ch = event.unicode
+        if ch and ch.isprintable() and len(self.input_text) < self.MAX_INPUT_LEN:
+            self.input_text += ch
+        return True
+
+    # ------------------------------------------------------------------
+    # Drawing
+    # ------------------------------------------------------------------
+
+    def draw(self, surface):
+        if self.client is None:
+            return
+
+        screen_w, screen_h = surface.get_size()
+        line_height = 22
+
+        # Translucent backdrop with recent messages, bottom-left
+        if self.recent_messages:
+            box_h    = line_height * len(self.recent_messages) + 8
+            box_rect = pygame.Rect(8, screen_h - 80 - box_h, 500, box_h)
+            bg = pygame.Surface(box_rect.size, pygame.SRCALPHA)
+            bg.fill((0, 0, 0, 140))
+            surface.blit(bg, box_rect.topleft)
+            y = box_rect.top + 4
+            for sender, text in self.recent_messages:
+                line = f"{sender}: {text}"
+                if len(line) > 70:
+                    line = line[:67] + "..."
+                surf = self.font_msg.render(line, True, (235, 235, 235))
+                surface.blit(surf, (box_rect.left + 6, y))
+                y += line_height
+
+        # Input bar -- only when chat is open
+        if self.is_open:
+            bar_rect = pygame.Rect(8, screen_h - 56, 500, 30)
+            bg = pygame.Surface(bar_rect.size, pygame.SRCALPHA)
+            bg.fill((0, 0, 0, 200))
+            surface.blit(bg, bar_rect.topleft)
+            pygame.draw.rect(surface, (230, 230, 230), bar_rect, 1)
+            prompt = self.font_input.render(f"> {self.input_text}_",
+                                            True, (255, 255, 255))
+            surface.blit(prompt, (bar_rect.left + 6, bar_rect.top + 5))
+            hint = self.font_msg.render("Enter: send  |  Esc: cancel",
+                                        True, (180, 180, 180))
+            surface.blit(hint, (bar_rect.left + 6, bar_rect.bottom + 2))
+        else:
+            hint = self.font_msg.render("Y: chat", True, (180, 220, 180))
+            surface.blit(hint, (8, screen_h - 24))
 
 
 class Level:
@@ -65,6 +222,11 @@ class Level:
         self.npcs       = pygame.sprite.Group()
         self.dialog_ui  = None        # active DialogUI, or None
         self.create_npcs()
+
+        # Chat system (Ibrahim's shared chat server) -- press Y to chat
+        # CHAT_HOST defaults to localhost; on demo day, change this to the
+        # IP of whoever is running chat_server.py.
+        self.chat_box = ChatBox(player_name, host='localhost', port=9000)
 
     # ------------------------------------------------------------------
     # Map, enemies, NPCs
@@ -399,6 +561,32 @@ class Level:
         return False
 
     # ------------------------------------------------------------------
+    # Chat input (Y key opens the chat box)
+    # ------------------------------------------------------------------
+
+    def handle_chat_input(self, events):
+        """Route input to the chat box.
+
+        Returns True if chat is currently open and consuming input -- in
+        which case the rest of run() will skip movement and event handling
+        for this frame, the same way an active dialog does.
+        """
+        # Chat is open: route every key event to the box, freeze the world
+        if self.chat_box.is_open:
+            for event in events:
+                self.chat_box.handle_event(event)
+            return True
+
+        # Chat is closed: listen for Y to open it; do not freeze
+        for event in events:
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_y:
+                self.chat_box.toggle()
+                # Still let the rest of run() proceed -- a Y press alone
+                # shouldn't lock movement for that frame.
+                break
+        return False
+
+    # ------------------------------------------------------------------
     # Death / respawn
     # ------------------------------------------------------------------
 
@@ -479,7 +667,7 @@ class Level:
         self.display_surface.blit(
             self.font.render(self.connection_status, True, status_color), (10, 10))
         self.display_surface.blit(
-            self.font.render("I: Inventory | SPACE: Attack | T: Talk to NPC",
+            self.font.render("I: Inventory | SPACE: Attack | T: Talk | Y: Chat",
                              True, (255, 255, 255)), (10, 40))
 
         bar_rect  = pygame.Rect(10, 70, HEALTH_BAR_WIDTH, BAR_HEIGHT)
@@ -641,12 +829,22 @@ class Level:
         # --- Death takes top priority: world freezes, ENTER to respawn ---
         is_dead = self.handle_death_input(events)
 
-        # --- Dialog second: freeze movement while talking (only if alive) -
-        dialog_active = False
+        # Always pull new chat messages from the network thread so they
+        # appear on screen in real time even when the box is closed.
+        self.chat_box.poll()
+
+        # --- Chat second: if open, freeze the world while typing ---
+        chat_active = False
         if not is_dead:
+            chat_active = self.handle_chat_input(events)
+
+        # --- Dialog third: freeze movement while talking (only if alive
+        #     and chat box isn't capturing keys) ---
+        dialog_active = False
+        if not is_dead and not chat_active:
             dialog_active = self.handle_dialog_input(events)
 
-        if not dialog_active and not is_dead:
+        if not dialog_active and not is_dead and not chat_active:
             self.handle_events(events)
             self.handle_time_travel_input(events)
             self.handle_enemy_debug_input(events)
@@ -666,7 +864,7 @@ class Level:
         # Always draw the world
         self.visible_sprites.custom_draw(self.player)
 
-        if not dialog_active and not is_dead:
+        if not dialog_active and not is_dead and not chat_active:
             self.record_player_state()
 
         self.draw_names()
@@ -682,7 +880,10 @@ class Level:
         if self.dialog_ui:
             self.dialog_ui.draw(self.display_surface)
 
-        # Death overlay sits on top of HUD, dialog, inventory — everything
+        # Chat overlay sits above dialog/HUD but below the death overlay
+        self.chat_box.draw(self.display_surface)
+
+        # Death overlay sits on top of HUD, dialog, inventory, chat — everything
         if is_dead:
             self.draw_death_overlay()
 
