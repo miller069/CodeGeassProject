@@ -2,3 +2,8 @@ __pycache__/
 *.pyc
 *.pyo
 .env
+.DS_Store
+*.o
+obj_*/
+game_server/server
+client/Games/ryan-game/code/server/server_text
