@@ -9,7 +9,7 @@ import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from platform_server.match_history_service import MatchHistoryService
+from platform_server.match_history import MatchHistoryService
 from data_structures.array_list import ArrayList
 
 

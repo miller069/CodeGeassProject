@@ -3,8 +3,8 @@ import os
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from platform_server.leaderboard_service import LeaderboardService
-from platform_server.account_service import AccountService
+from platform_server.leaderboard import LeaderboardService
+from platform_server.account import AccountService
 
 
 # ---------------- FAKE MODELS ----------------
